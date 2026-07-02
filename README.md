@@ -342,7 +342,7 @@ cd RRT-with-Region-Constraint
 pip install -r requirements.txt
 ```
 
-**Requirements:** Python 3.8+, NumPy, SciPy (KDTree), Matplotlib, OpenCV (occupancy grid I/O)
+**Requirements:** Python 3.8+, NumPy, SciPy (KDTree), Matplotlib, Pillow (occupancy grid I/O)
 
 ---
 
@@ -352,11 +352,24 @@ pip install -r requirements.txt
 
 ```bash
 python main.py \
-    --map maps/corridor.png \
-    --start 10 10 \
-    --goal 190 190 \
-    --trials 50 \
+    --map maps/junction.png \
+    --start 150 400 \
+    --goal 2100 400 \
     --planner both
+```
+
+Add `--optimize` to keep refining the path after the first solution
+(informed ellipsoidal sampling), and `--save out.png` to write the figure
+to a file instead of opening a window.
+
+### Multi-trial benchmark
+
+```bash
+python benchmark.py \
+    --map maps/junction.png \
+    --trials 50 \
+    --iterations 15000 \
+    --save bench.png
 ```
 
 ### Run with dynamic obstacles
@@ -364,8 +377,8 @@ python main.py \
 ```bash
 python main.py \
     --map maps/junction.png \
-    --start 10 10 \
-    --goal 190 190 \
+    --start 150 400 \
+    --goal 2100 400 \
     --dynamic-obstacles \
     --n-dynamic 3
 ```
@@ -374,18 +387,18 @@ python main.py \
 
 ```bash
 python main.py \
-    --map maps/corridor.png \
+    --map maps/shapes.png \
     --multi-robot \
-    --starts "10,10 20,20 30,30" \
-    --goals "190,190 180,180 170,170"
+    --starts "150,150 150,300 150,450" \
+    --goals "1700,1500 900,800 200,1500"
 ```
 
 ### Visualize corner detection
 
 ```bash
 python visualize_corners.py \
-    --map maps/corridor.png \
-    --radial-rays 16
+    --map maps/junction.png \
+    --radial-rays 20
 ```
 
 ---
@@ -396,25 +409,28 @@ python visualize_corners.py \
 RRT-with-Region-Constraint/
 ├── planners/
 │   ├── rrt_star.py           # Standard RRT* with KD-tree
-│   ├── rc_rrt_star.py        # Region-Constrained RRT* 
-│   └── base_planner.py       # Shared steering, collision check, rewire
+│   ├── rc_rrt_star.py        # Region-Constrained RRT* (corner bias + relevance filter)
+│   └── base_planner.py       # Shared steering, collision check, rewire, tree surgery
 ├── corner_detection/
-│   └── radial_detector.py    # Radial sampling + vector analysis
+│   └── radial_detector.py    # Radial sampling + vector analysis + corner clustering
 ├── dynamic/
-│   └── replanner.py          # Dynamic obstacle detection + subtree invalidation
+│   └── replanner.py          # Dynamic obstacle simulation + subtree invalidation
 ├── multi_robot/
-│   └── coordinator.py        # Multi-robot planning with path inflation
+│   └── coordinator.py        # Prioritized multi-robot planning with path inflation
 ├── utils/
-│   ├── kdtree_wrapper.py     # KD-tree nearest + range query interface
-│   ├── occupancy_grid.py     # Grid I/O, inflation, collision checking
-│   └── metrics.py            # Path length, planning time, trial aggregation
+│   ├── kdtree_wrapper.py     # Incremental KD-tree nearest + range queries
+│   ├── occupancy_grid.py     # Grid I/O, sampling, inflation, collision checking
+│   ├── metrics.py            # Path length, planning time, trial aggregation
+│   └── visualize.py          # Map / tree / path / point plotting helpers
 ├── maps/
-│   ├── corridor.png          # Structured test map
-│   ├── junction.png          # Junction test map
-│   └── complex.png           # Dense obstacle test map
+│   ├── junction.png          # Corridor-junction test map (structured)
+│   ├── maze.png              # Maze test map (structured)
+│   └── shapes.png            # Scattered-obstacle test map
 ├── visualize_corners.py      # Standalone corner detection visualizer
 ├── benchmark.py              # Multi-trial performance comparison + plots
-├── main.py                   # Main entry point
+├── main.py                   # Main entry point (single, dynamic, multi-robot)
+├── RC_RRT*.py                # Legacy monolithic script (superseded by the package)
+├── ActiveObstacleAvoidance.py# Legacy dynamic-obstacle script (superseded)
 ├── requirements.txt
 └── README.md
 ```
