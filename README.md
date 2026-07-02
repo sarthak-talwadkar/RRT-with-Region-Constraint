@@ -204,7 +204,7 @@ class RRTStarPlanner:
 
 **Impact on multi-robot planning:** With `M` robots each maintaining a tree of size `N`, linear search costs `O(M × N)` per iteration. KD-tree reduces this to `O(M × log N)`, making simultaneous multi-robot planning tractable.
 
-**KD-tree rebuild strategy:** Rebuilding after every insertion is O(N log N) but keeps query cost optimal. For large N, an incremental insert policy (rebuild every K insertions) amortizes the rebuild cost while accepting a slight query degradation between rebuilds.
+**KD-tree rebuild strategy:** Rebuilding after every insertion is O(N log N) but keeps query cost optimal. The implementation (`utils.kdtree_wrapper.IncrementalKDTree`) rebuilds every K insertions and scans the small un-indexed tail linearly in the meantime — amortizing the rebuild cost while keeping every query **exact** (no accuracy degradation between rebuilds).
 
 ---
 
@@ -233,6 +233,8 @@ for collision with current occupancy grid
 ```
 
 **Subtree invalidation:** When a new obstacle blocks path segment `(v_i, v_{i+1})`, all tree nodes reachable only through this segment are pruned. Nodes reachable via alternative branches are retained, reducing replanning cost compared to full tree restart.
+
+The implementation (`dynamic.replanner`) goes one step further and **reuses the retained tree**: the tree is re-rooted at the robot's current node (parent pointers along the branch back to the old root are reversed and all costs recomputed), invalidated subtrees are pruned against the updated grid, and — if no surviving node reaches the goal — the planner simply continues growing the retained tree instead of restarting from scratch.
 
 **Simulation:** Dynamic obstacles are introduced at randomized timestamps and positions along corridors, testing the planner's ability to replan under time pressure.
 
@@ -330,7 +332,9 @@ The corner bias is most effective when corners are **informative** — when they
 - Sampling near irrelevant corners wastes the `p_corner` budget on uninformative regions
 - The corner list size grows with map complexity, diluting each corner's influence
 
-**Implication:** RC-RRT\* is best deployed with a **corner relevance filter** — only corners within a corridor connecting start to goal, or within a bounding region around the straight-line path, should be included in the sampling pool. This is a natural extension of the current work.
+**Implication:** RC-RRT\* is best deployed with a **corner relevance filter** — only corners within a corridor connecting start to goal, or within a bounding region around the straight-line path, should be included in the sampling pool.
+
+**This filter is now implemented** (`corner_detection.filter_relevant_corners`, enabled by default in `RCRRTStar`): a corner `c` is kept only if `dist(start, c) + dist(c, goal) ≤ ratio × dist(start, goal)` — an ellipse with foci at start and goal, the same *informed set* used by Informed RRT\*. Any path through a point outside this ellipse is necessarily longer than `ratio × d`, so corners outside it cannot lie on a good path and would only dilute the corner-sampling budget. Disable with `--no-corner-filter` to reproduce the unfiltered behavior.
 
 ---
 
@@ -348,24 +352,33 @@ pip install -r requirements.txt
 
 ## Usage
 
+All scripts render headlessly and save figures to `--out-dir` (default `results/`). Omit `--start`/`--goal` to use random free-space endpoints; pass `--seed` for reproducibility.
+
 ### Run single-robot comparison (RRT\* vs RC-RRT\*)
 
 ```bash
 python main.py \
-    --map maps/corridor.png \
-    --start 10 10 \
-    --goal 190 190 \
-    --trials 50 \
+    --map maps/junction.png \
+    --start 156 732 \
+    --goal 2073 744 \
+    --trials 10 \
     --planner both
+```
+
+### Run the multi-trial benchmark (chart + CSV)
+
+```bash
+python benchmark.py \
+    --map maps/junction.png \
+    --trials 50 \
+    --seed 42
 ```
 
 ### Run with dynamic obstacles
 
 ```bash
 python main.py \
-    --map maps/junction.png \
-    --start 10 10 \
-    --goal 190 190 \
+    --map maps/shapes.png \
     --dynamic-obstacles \
     --n-dynamic 3
 ```
@@ -374,18 +387,20 @@ python main.py \
 
 ```bash
 python main.py \
-    --map maps/corridor.png \
+    --map maps/junction.png \
     --multi-robot \
-    --starts "10,10 20,20 30,30" \
-    --goals "190,190 180,180 170,170"
+    --planner rc_rrt_star \
+    --starts "156,732 156,500 156,900" \
+    --goals "2073,744 2073,500 2073,950"
 ```
 
 ### Visualize corner detection
 
 ```bash
 python visualize_corners.py \
-    --map maps/corridor.png \
-    --radial-rays 16
+    --map maps/junction.png \
+    --radial-rays 20 \
+    --start 156 732 --goal 2073 744   # optional: also show relevance-filtered corners
 ```
 
 ---
@@ -395,25 +410,29 @@ python visualize_corners.py \
 ```
 RRT-with-Region-Constraint/
 ├── planners/
-│   ├── rrt_star.py           # Standard RRT* with KD-tree
-│   ├── rc_rrt_star.py        # Region-Constrained RRT* 
-│   └── base_planner.py       # Shared steering, collision check, rewire
+│   ├── base_planner.py       # Shared steering, collision check, choose-parent,
+│   │                         #   rewire w/ cost propagation, KD-tree queries
+│   ├── rrt_star.py           # Standard RRT* (base planner + uniform sampling)
+│   └── rc_rrt_star.py        # Region-Constrained RRT* + corner relevance filter
 ├── corner_detection/
-│   └── radial_detector.py    # Radial sampling + vector analysis
+│   └── radial_detector.py    # Radial sampling + vector analysis + relevance filter
 ├── dynamic/
-│   └── replanner.py          # Dynamic obstacle detection + subtree invalidation
+│   └── replanner.py          # Dynamic obstacles: tree re-rooting, subtree
+│                             #   invalidation, tree-reuse replanning
 ├── multi_robot/
-│   └── coordinator.py        # Multi-robot planning with path inflation
+│   └── coordinator.py        # Sequential multi-robot planning w/ path inflation
 ├── utils/
-│   ├── kdtree_wrapper.py     # KD-tree nearest + range query interface
-│   ├── occupancy_grid.py     # Grid I/O, inflation, collision checking
-│   └── metrics.py            # Path length, planning time, trial aggregation
+│   ├── kdtree_wrapper.py     # Incremental KD-tree (exact queries, amortized rebuild)
+│   ├── occupancy_grid.py     # Grid I/O, sampling, Bresenham, inflation
+│   ├── metrics.py            # Path length, trial aggregation
+│   └── plotting.py           # Map/tree/path rendering + benchmark charts
 ├── maps/
-│   ├── corridor.png          # Structured test map
-│   ├── junction.png          # Junction test map
-│   └── complex.png           # Dense obstacle test map
+│   ├── junction.png          # Corridor-junction test map (structured)
+│   ├── maze.png              # Maze test map (structured)
+│   └── shapes.png            # Scattered-obstacle test map
+├── legacy/                   # Original monolithic scripts (superseded)
 ├── visualize_corners.py      # Standalone corner detection visualizer
-├── benchmark.py              # Multi-trial performance comparison + plots
+├── benchmark.py              # Multi-trial performance comparison + chart/CSV
 ├── main.py                   # Main entry point
 ├── requirements.txt
 └── README.md
